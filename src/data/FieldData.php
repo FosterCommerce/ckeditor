@@ -165,9 +165,15 @@ class FieldData extends HtmlFieldData implements IteratorAggregate, Countable
             $tag = substr($content, $pos, $endPos - $pos);
             if (!isset($urls[$tag])) {
                 $attributes = Html::parseTagAttributes($content, $pos);
-                if (!empty($attributes['url'])) {
-                    $urls[$tag] = $attributes['url'];
-                }
+				if (!empty($attributes['url'])) {
+					$url = $attributes['url'];
+
+					if (preg_match('~^https?://(?:www\.)?youtube\.com/embed/([^?/#]+)~i', $url, $m)) {
+						$url = 'https://www.youtube.com/watch?v=' . $m[1];
+					}
+
+					$urls[$tag] = $url;
+				}
             }
 
             $offset = $endPos;
@@ -177,18 +183,34 @@ class FieldData extends HtmlFieldData implements IteratorAggregate, Countable
             return $content;
         }
 
-        $crawler = new Crawler(Craft::createGuzzleClient());
-        $embed = new Embed($crawler);
+		$crawler = new Crawler(Craft::createGuzzleClient());
+		$embed = new Embed($crawler);
 
-        try {
-            $infos = $embed->getMulti(...$urls);
-            $html = array_map(fn(Extractor $info) => $info->code->html, $infos);
-            return str_replace(array_keys($urls), $html, $content);
-        } catch (Throwable $e) {
-            Craft::$app->getErrorHandler()->logException($e);
-            return $content;
-        }
-    }
+		$tags = array_keys($urls);
+		$urlList = array_values($urls);
+
+		try {
+			$infos = $embed->getMulti(...$urlList);
+
+			foreach ($infos as $i => $info) {
+				if (empty($info->code?->html)) {
+					Craft::warning([
+						'message' => 'CKEditor Parse Embeds returned empty HTML',
+						'url' => $urlList[$i] ?? null,
+						'provider' => $info->providerName ?? null,
+						'class' => get_class($info),
+					], __METHOD__);
+				}
+			}
+
+			$html = array_map(static fn(Extractor $info) => $info->code->html, $infos);
+			return str_replace($tags, $html, $content);
+		} catch (GuzzleException $e) {
+			Craft::$app->getErrorHandler()->logException($e);
+			return $content;
+		}
+
+	}
 
     private function addContentChunk(string $content): void
     {
